@@ -171,15 +171,30 @@ async function lynkBrowser(request, env) {
 
   if (action === 'start') {
     let response;
+    let sessionId;
     try {
-      response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/browser-rendering/devtools/browser?keep_alive=1200000&targets=true`, { method: 'POST', headers });
+      response = await fetch(`${base}/devtools/browser?keep_alive=1200000`, { method: 'POST', headers });
     } catch { return json({ error: 'Browser Lynk tidak dapat dimulai.' }, 502, origin); }
-    const result = await response.json().catch(() => ({}));
-    const sessionId = result?.result?.sessionId;
-    const target = result?.result?.targets?.[0];
-    const targetId = target?.targetId || target?.id || null;
-    const liveViewUrl = target?.devtoolsFrontendUrl || null;
-    if (!response.ok || !sessionId || !liveViewUrl) return json({ error: 'Cloudflare Browser Run tidak mengembalikan sesi yang valid.' }, response.status || 502, origin);
+    const created = await response.json().catch(() => ({}));
+    sessionId = created?.sessionId;
+    if (!response.ok || !sessionId) return json({ error: created?.errors?.[0]?.message || 'Cloudflare Browser Run tidak dapat membuat sesi.' }, response.status || 502, origin);
+
+    let targetResponse;
+    try {
+      const targetUrl = new URL(`${base}/devtools/browser/${sessionId}/json/new`);
+      targetUrl.searchParams.set('url', 'https://lynk.id/admin/affiliate-add?fk_page_id=home');
+      targetResponse = await fetch(targetUrl, { method: 'PUT', headers });
+    } catch {
+      await fetch(`${base}/devtools/browser/${sessionId}`, { method: 'DELETE', headers }).catch(() => {});
+      return json({ error: 'Tab dashboard Lynk tidak dapat dibuka.' }, 502, origin);
+    }
+    const target = await targetResponse.json().catch(() => ({}));
+    const targetId = target?.id;
+    const liveViewUrl = target?.devtoolsFrontendUrl;
+    if (!targetResponse.ok || !targetId || !liveViewUrl) {
+      await fetch(`${base}/devtools/browser/${sessionId}`, { method: 'DELETE', headers }).catch(() => {});
+      return json({ error: target?.errors?.[0]?.message || 'Cloudflare Browser Run tidak mengembalikan tab Lynk yang valid.' }, targetResponse.status || 502, origin);
+    }
     return json({ sessionId, targetId, liveViewUrl, expiresAfterIdleMinutes: 20 }, 200, origin);
   }
 
