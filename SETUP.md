@@ -23,6 +23,15 @@
 6. Pastikan URL situs tercantum di **Supabase Auth → URL Configuration → Redirect URLs** agar tautan reset kembali ke web.
 7. Terbitkan isi folder ini ke Cloudflare Pages.
 
+## Lynk catalog lookup
+
+- Set `LYNK_API_KEY` as an encrypted Secret in the Cloudflare Pages production environment. The Pages Worker uses it only for `GET https://api.lynk.id/v1/blocks` after verifying the signed-in user's Supabase session and active owner/manager membership.
+- The Jessy chat function requests the catalog server-to-server. The key and Lynk authorization header are never sent to the browser or AI provider.
+- Lynk Open API lists visible, published blocks in this seller's own store. It does not search the global affiliate catalog or add affiliate blocks.
+- Jessy's affiliate catalog search and add flow uses Cloudflare Browser Run with a separate logged-in Lynk browser session. Set `BROWSER_RUN_API_TOKEN` as an encrypted Cloudflare Pages production Secret; grant the token only the account-level `Browser Run - Edit` permission for the target Cloudflare account. Never put the token in `app.js`, prompts, or a committed `.env` file.
+- In the web app, use **Hubungkan Lynk** to create the remote browser session, then log in to Lynk in its new tab once. Jessy reuses that session for affiliate search and authorized product additions. Browser sessions expire after 20 minutes idle; reconnect if Lynk asks for a new session.
+- Cloudflare Pages applies secret changes on the next deployment. Deploy this repository and the `employee-chat` Supabase Edge Function after the Worker and chat changes are reviewed. Verify search and one product addition using a product already authorized for the store.
+
 
 ## Login email and password
 
