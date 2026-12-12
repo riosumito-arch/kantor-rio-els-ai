@@ -1,11 +1,16 @@
 const SUPABASE_URL = 'https://hmqeukhqwuujrkwnhxdp.supabase.co';
-const APP_ORIGIN = 'https://kantor-rio-els-ai.pages.dev';
 const CLOUDFLARE_ACCOUNT_ID = '9b401c999067505638eadc9e92ab9fd4';
+const DEFAULT_APP_ORIGIN = 'https://kantor-rio-els-ai.pages.dev';
+
+function isAllowedOrigin(request, origin) {
+  if (!origin) return true;
+  return origin === new URL(request.url).origin || origin === DEFAULT_APP_ORIGIN;
+}
 
 function json(body, status, origin = null) {
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
-  if (origin === APP_ORIGIN) {
-    headers['Access-Control-Allow-Origin'] = APP_ORIGIN;
+  if (origin) {
+    headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Headers'] = 'authorization, apikey, content-type';
     headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS';
     headers['Vary'] = 'Origin';
@@ -16,8 +21,8 @@ function json(body, status, origin = null) {
 async function readLynkProducts(request, env) {
   const origin = request.headers.get('Origin');
   if (request.method === 'OPTIONS') {
-    return origin === APP_ORIGIN ? new Response(null, { status: 204, headers: {
-      'Access-Control-Allow-Origin': APP_ORIGIN,
+    return isAllowedOrigin(request, origin) ? new Response(null, { status: 204, headers: {
+      'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Headers': 'authorization, apikey, content-type',
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Max-Age': '600',
@@ -26,7 +31,7 @@ async function readLynkProducts(request, env) {
   }
   // Browser calls must originate from the production site. Server-to-server
   // calls have no Origin header and are still protected by Supabase auth below.
-  if (origin && origin !== APP_ORIGIN) return json({ error: 'Origin tidak diizinkan.' }, 403);
+  if (!isAllowedOrigin(request, origin)) return json({ error: 'Origin tidak diizinkan.' }, 403);
   if (request.method !== 'POST') return json({ error: 'Metode tidak diizinkan.' }, 405, origin);
   if (!env.LYNK_API_KEY) return json({ error: 'Secret Lynk API belum tersedia di server.' }, 503, origin);
 
@@ -151,14 +156,14 @@ async function authorizeCompany(request, companyId) {
 
 async function lynkBrowser(request, env) {
   const origin = request.headers.get('Origin');
-  if (request.method === 'OPTIONS') return origin === APP_ORIGIN
+  if (request.method === 'OPTIONS') return isAllowedOrigin(request, origin)
     ? new Response(null, { status: 204, headers: {
-      'Access-Control-Allow-Origin': APP_ORIGIN,
+      'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Headers': 'authorization, apikey, content-type',
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Max-Age': '600', Vary: 'Origin',
     } }) : json({ error: 'Origin tidak diizinkan.' }, 403);
-  if (origin && origin !== APP_ORIGIN) return json({ error: 'Origin tidak diizinkan.' }, 403);
+  if (!isAllowedOrigin(request, origin)) return json({ error: 'Origin tidak diizinkan.' }, 403);
   if (request.method !== 'POST') return json({ error: 'Metode tidak diizinkan.' }, 405, origin);
   if (!env.BROWSER_RUN_API_TOKEN) return json({ error: 'Token Browser Run belum dipasang.' }, 503, origin);
   let input;

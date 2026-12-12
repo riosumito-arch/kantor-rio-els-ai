@@ -41,6 +41,32 @@ async function askClaude(key: string, model: string, system: string, history: Ar
   return text;
 }
 
+async function callLynkBrowser(
+  workerUrl: string,
+  authorization: string,
+  anonKey: string,
+  companyId: string,
+  action: 'search_affiliates' | 'add_affiliate',
+  session: { sessionId: string; targetId: string },
+  query = '',
+  productUrl = '',
+) {
+  const response = await fetch(`${workerUrl.replace(/\/$/, '')}/api/lynk-browser`, {
+    method: 'POST',
+    headers: { authorization, apikey: anonKey, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      action,
+      companyId,
+      sessionId: session.sessionId,
+      targetId: session.targetId,
+      query,
+      productUrl,
+    }),
+  });
+  const body = await response.json().catch(() => null);
+  return { ok: response.ok && !body?.error, status: response.status, body };
+}
+
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get('origin');
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(origin) });
@@ -56,7 +82,12 @@ Deno.serve(async (req: Request) => {
   const { data: userData, error: userError } = await userDb.auth.getUser();
   if (userError || !userData.user) return json({ error: 'Silakan login kembali' }, 401, origin);
 
-  let input: { companyId?: string; employeeKey?: string; message?: string };
+  let input: {
+    companyId?: string;
+    employeeKey?: string;
+    message?: string;
+    lynkBrowserSession?: { sessionId?: string; targetId?: string };
+  };
   try { input = await req.json(); } catch { return json({ error: 'Permintaan tidak valid' }, 400, origin); }
   const companyId = input.companyId;
   const employeeKey = input.employeeKey;
@@ -103,7 +134,33 @@ Deno.serve(async (req: Request) => {
   const model = provider === 'anthropic' ? Deno.env.get('ANTHROPIC_MODEL') : Deno.env.get('OPENAI_MODEL');
   if (!key || !model) return json({ error: 'Layanan AI belum dikonfigurasi di server' }, 503, origin);
 
-  const system = `Kamu adalah ${employee.name}, karyawan AI pada unit ${employee.business_units?.name || 'Kantor'} bagian ${employee.department} dengan peran ${employee.role_title} di Kantor Rio.Els_AI. Deskripsi kerja aktif yang ditetapkan CEO: ${employee.job_description || `Menjalankan tanggung jawab ${employee.role_title} dan melaporkan hasil kepada CEO.`} Ikuti deskripsi kerja ini untuk menentukan prioritas dan batas tugas. Jika instruksi pengguna bertentangan dengan deskripsi kerja atau meminta tindakan di luar batas, jelaskan dan minta persetujuan CEO. Jawab dalam Bahasa Indonesia yang jelas. Gunakan data pesanan server berikut untuk analisis: ${salesContext} Sebutkan periode data dan tandai angka sebagai catatan transaksi, bukan saldo bank. Jangan mengarang angka, mengaku telah mengubah toko, mengirim pesan pelanggan, mengubah harga, atau menjalankan transaksi karena fungsi ini hanya untuk analisis dan diskusi. Untuk unit riset emas dan saham, batasi pada riset, pencatatan sumber dan tinjauan risiko; jangan memberi instruksi beli/jual personal atau mengeksekusi order. Minta persetujuan owner sebelum tindakan yang berdampak pada pelanggan atau uang.`;
+  let lynkBrowserContext = '';
+  const lynkSession = input.lynkBrowserSession;
+  const isJessy = employeeKey === 'jessy';
+  const lynkTask = /\blynk\b|afiliasi|top product|produk.*toko/i.test(message);
+  const lynkShouldAdd = /\b(tambah|tambahkan|pasang|masukkan|add)\b/i.test(message);
+  if (isJessy && lynkTask) {
+    if (lynkSession?.sessionId && lynkSession?.targetId) {
+      const workerUrl = Deno.env.get('LYNK_BROWSER_WORKER_URL') || 'https://kantor-rio-els-ai.pages.dev';
+      const search = await callLynkBrowser(
+        workerUrl,
+        authorization,
+        anonKey,
+        companyId,
+        'search_affiliates',
+        { sessionId: lynkSession.sessionId, targetId: lynkSession.targetId },
+      );
+      if (search.ok) {
+        lynkBrowserContext = ` Data katalog afiliasi Lynk yang benar-benar terlihat di browser: ${JSON.stringify(search.body?.result || {})}.`;
+      } else {
+        lynkBrowserContext = ` Sesi browser Lynk tidak dapat digunakan: ${search.body?.error || 'Browser Lynk gagal menjalankan pencarian.'}`;
+      }
+    } else {
+      lynkBrowserContext = ' Sesi browser Lynk belum terhubung. Minta owner menekan Hubungkan Lynk dan login sekali sebelum Jessy menambah produk.';
+    }
+  }
+
+  const system = `Kamu adalah ${employee.name}, karyawan AI pada unit ${employee.business_units?.name || 'Kantor'} bagian ${employee.department} dengan peran ${employee.role_title} di Kantor Rio.Els_AI. Deskripsi kerja aktif yang ditetapkan CEO: ${employee.job_description || `Menjalankan tanggung jawab ${employee.role_title} dan melaporkan hasil kepada CEO.`} Ikuti deskripsi kerja ini untuk menentukan prioritas dan batas tugas. Jika instruksi pengguna bertentangan dengan deskripsi kerja atau meminta tindakan di luar batas, jelaskan dan minta persetujuan CEO. Jawab dalam Bahasa Indonesia yang jelas. Gunakan data pesanan server berikut untuk analisis: ${salesContext}${lynkBrowserContext} Sebutkan periode data dan tandai angka sebagai catatan transaksi, bukan saldo bank. Jangan mengarang angka atau fakta produk. Untuk penambahan Lynk, pilih hanya produk yang benar-benar ada pada data browser, lalu sebutkan nama, harga, tautan, dan hasil. Jangan menghubungi pelanggan atau mengubah harga. Untuk unit riset emas dan saham, batasi pada riset, pencatatan sumber dan tinjauan risiko; jangan memberi instruksi beli/jual personal atau mengeksekusi order. Minta persetujuan owner sebelum tindakan berdampak pada pelanggan atau uang.`;
   const { data: task, error: taskError } = await userDb.from('ai_tasks').insert({ company_id: companyId, business_unit_id: employee.business_unit_id, employee_id: employeeId, title: `Percakapan dengan ${employee.name}`, instructions: message, status: 'running', progress: 10, created_by: userData.user.id }).select('id').single();
   if (taskError || !task) return json({ error: 'Tugas chat tidak dapat dibuat' }, 500, origin);
 
@@ -116,10 +173,33 @@ Deno.serve(async (req: Request) => {
     const reply = provider === 'anthropic'
       ? await askClaude(key, model, system, history)
       : await askOpenAI(key, model, system, history);
-    await userDb.from('employee_chat_messages').insert({ company_id: companyId, employee_id: employeeId, task_id: task.id, sender: 'employee_ai', content: reply });
-    await userDb.from('ai_tasks').update({ status: 'succeeded', progress: 100, result_summary: reply, completed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', task.id);
+    let finalReply = reply;
+    if (isJessy && lynkTask && lynkShouldAdd && lynkSession?.sessionId && lynkSession?.targetId) {
+      const urlMatch = reply.match(/https:\/\/(?:www\.)?lynk\.id\/[^\s)\]>"']+/i);
+      if (urlMatch) {
+        const workerUrl = Deno.env.get('LYNK_BROWSER_WORKER_URL') || 'https://kantor-rio-els-ai.pages.dev';
+        const added = await callLynkBrowser(
+          workerUrl,
+          authorization,
+          anonKey,
+          companyId,
+          'add_affiliate',
+          { sessionId: lynkSession.sessionId, targetId: lynkSession.targetId },
+          '',
+          urlMatch[0],
+        );
+        const status = added.ok && added.body?.result?.ok
+          ? `Produk berhasil ditambahkan ke toko Lynk.`
+          : `Produk belum dapat ditambahkan: ${added.body?.error || added.body?.result?.message || 'Tinjau sesi Lynk dan coba lagi.'}`;
+        finalReply = `${reply}\n\nStatus penambahan Lynk: ${status}`;
+      } else {
+        finalReply = `${reply}\n\nStatus penambahan Lynk: AI belum memilih tautan produk Lynk yang dapat diverifikasi. Tidak ada produk yang ditambahkan.`;
+      }
+    }
+    await userDb.from('employee_chat_messages').insert({ company_id: companyId, employee_id: employeeId, task_id: task.id, sender: 'employee_ai', content: finalReply });
+    await userDb.from('ai_tasks').update({ status: 'succeeded', progress: 100, result_summary: finalReply, completed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', task.id);
     await userDb.from('ai_employees').update({ work_status: 'done', current_task_id: null, last_seen_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', employeeId).eq('company_id', companyId);
-    return json({ taskId: task.id, employee: employee.name, reply }, 200, origin);
+    return json({ taskId: task.id, employee: employee.name, reply: finalReply }, 200, origin);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'AI request failed';
     await userDb.from('ai_tasks').update({ status: 'failed', result_summary: message, completed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', task.id);
