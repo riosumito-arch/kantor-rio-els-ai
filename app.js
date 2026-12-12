@@ -80,7 +80,7 @@ async function refreshData() {
   if(appState.userRole==='owner'){const members=await supabase.from('company_members').select('company_id,user_id,email,role,active,created_at').eq('company_id',c).order('created_at');appState.members=members.data||[]}else appState.members=[];
   renderCompany();
   $('connectionBadge').textContent='Terhubung ke server'; $('connectionBadge').style.color='#25775e';
-  renderHome(); renderEmployees(); renderSales(); renderProducts(); renderChannels(); renderReports(); renderChatList(); renderAccessMembers();
+  renderHome(); renderEmployees(); renderSales(); renderProducts(); renderChannels(); renderSocialConnections(); renderReports(); renderChatList(); renderAccessMembers();
 }
 
 function renderHome() {
@@ -188,6 +188,44 @@ function ensureDownloadLinkFields(){const form=$('companySettingsForm');if(!form
 const renderCompanyBase=renderCompany;
 renderCompany=function(){renderCompanyBase();ensurePlatformLinkFields();ensureDownloadLinkFields();document.querySelectorAll('[data-platform-link]').forEach(input=>input.value=appState.company?.platform_links?.[input.dataset.platformLink]||defaultPlatformLinks[input.dataset.platformLink]||'')};
 renderChannels=function(){const labels={...defaultPlatformLabels,...(appState.company?.platform_labels||{})};$('view-channels').querySelector('h1').textContent='Platform & unduhan';const nav=document.querySelector('[data-view="channels"]');if(nav)nav.innerHTML='<span class="nav-icon">⛓</span>Platform & unduhan';const platforms=Object.entries(labels).map(([key,label])=>{const rec=appState.channels.filter(x=>x.provider===key);const link=appState.company?.platform_links?.[key]||defaultPlatformLinks[key]||'';const connected=rec.some(x=>x.connection_status==='connected');const state=rec.length?rec.map(x=>esc(x.display_name)).join(', '):['mt4','mt5','stockbit'].includes(key)?'Unit riset menunggu integrasi resmi.':['claude','chatgpt','openai'].includes(key)?'Tool AI · buka halaman resmi atau salin link.':'Akun belum terhubung';return `<div class="connect-card"><div><h3>${esc(label)}</h3><p>${state}</p>${link?`<a class="platform-link" href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a>`:'<small class="muted-copy">Tambahkan link dari Pengaturan kantor</small>'}</div><div class="channel-actions"><span class="status ${connected?'working':''}">${connected?'Terhubung':rec.length?badgeStatus(rec[0].connection_status):'Link tersedia'}</span>${link?`<button class="btn soft" data-copy-platform="${esc(key)}">Salin link</button>`:''}</div></div>`}).join('');const downloads=appState.company?.download_links?.length?appState.company.download_links:defaultDownloadLinks;const downloadCards=downloads.length?`<h2 class="link-section-title">Marketplace (${downloads.length})</h2><div class="download-link-list">${downloads.map((item,index)=>`<div class="connect-card"><div><h3>${esc(item.label)}</h3><a class="platform-link" href="${esc(item.url)}" target="_blank" rel="noopener">${esc(item.url)}</a></div><div class="channel-actions"><a class="btn primary" href="${esc(item.url)}" target="_blank" rel="noopener">Buka toko</a><button class="btn soft" data-copy-download="${index}">Salin link</button></div></div>`).join('')}</div>`:'<div class="notice-box download-empty">Tambahkan minimal 10 link toko dari Pengaturan kantor.</div>';$('channelList').innerHTML=`<h2 class="link-section-title">Platform kerja & AI</h2>${platforms}${downloadCards}`;$('channelList').querySelectorAll('[data-copy-platform]').forEach(button=>button.onclick=()=>copyPlatformLink(button.dataset.copyPlatform));$('channelList').querySelectorAll('[data-copy-download]').forEach(button=>button.onclick=()=>copyDownloadLink(Number(button.dataset.copyDownload)))};
+async function renderSocialConnections(){
+  const container=$('channelList');
+  if(!container||!appState.companyId)return;
+  const params=new URLSearchParams(location.search);
+  const result=params.get('social_connection');
+  if(result){showToast(result==='connected'?`${params.get('provider')} berhasil dihubungkan.`:'Koneksi gagal. Periksa izin OAuth dan akun platform.');params.delete('social_connection');params.delete('provider');params.delete('company');history.replaceState(null,'',`${location.pathname}${params.size?`?${params}`:''}${location.hash}`)}
+  let section=$('socialConnections');
+  if(!section){section=document.createElement('section');section.id='socialConnections';section.className='panel';container.prepend(section)}
+  section.innerHTML='<h2 class="link-section-title">Statistik sosial · read-only</h2><p class="muted-copy">Karyawan AI yang berwenang dapat membaca statistik akun. Tidak ada izin untuk menerbitkan konten atau mengubah akun.</p><div class="empty">Memeriksa koneksi akun…</div>';
+  const {data,error}=await supabase.functions.invoke('social-integrations',{body:{action:'status',companyId:appState.companyId,provider:'instagram'}});
+  if(error||data?.error){section.innerHTML+='<div class="notice-box">Status koneksi belum dapat dimuat. Pastikan fungsi social-integrations sudah di-deploy.</div>';return}
+  const accounts=data.accounts||[];
+  const card=(provider,label,description)=>{
+    const account=accounts.find(a=>a.provider===provider);
+    return `<div class="connect-card"><div><h3>${label}</h3><p>${account?`Terhubung sebagai ${esc(account.display_name)}`:description}</p></div><div class="channel-actions">${account?'<span class="status working">Terhubung</span>':`<span class="status">Belum terhubung</span>`}${account?`<button class="btn soft" data-social-insights="${provider}">Lihat statistik</button><button class="btn ghost" data-social-disconnect="${provider}">Putuskan</button>`:`<button class="btn primary" data-social-connect="${provider}">Hubungkan ${label}</button>`}</div></div>`;
+  };
+  section.innerHTML=`<h2 class="link-section-title">Statistik sosial · read-only</h2><p class="muted-copy">Karyawan AI yang berwenang dapat membaca statistik akun. Tidak ada izin untuk menerbitkan konten atau mengubah akun.</p>${card('instagram','Instagram','Akun Professional yang terhubung ke Facebook Page')}${card('tiktok','TikTok','Statistik video yang diizinkan TikTok API')}<pre id="socialInsightsOutput" class="notice-box hidden" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>`;
+  section.querySelectorAll('[data-social-connect]').forEach(button=>button.onclick=async()=>{
+    button.disabled=true;button.textContent='Membuka izin…';
+    const {data:authData,error:authError}=await supabase.functions.invoke('social-integrations',{body:{action:'connect',provider:button.dataset.socialConnect,companyId:appState.companyId}});
+    if(authError||!authData?.authorizeUrl){showToast(authData?.error||authError?.message||'OAuth belum dapat dimulai.');button.disabled=false;button.textContent=`Hubungkan ${button.dataset.socialConnect}`;return}
+    location.assign(authData.authorizeUrl);
+  });
+  section.querySelectorAll('[data-social-disconnect]').forEach(button=>button.onclick=async()=>{
+    const provider=button.dataset.socialDisconnect;
+    if(!confirm(`Putuskan akun ${provider}? Token tersimpan akan dihapus.`))return;
+    const {data:disconnectData,error:disconnectError}=await supabase.functions.invoke('social-integrations',{body:{action:'disconnect',provider,companyId:appState.companyId}});
+    if(disconnectError||disconnectData?.error){showToast(disconnectData?.error||disconnectError.message);return}
+    showToast(`Akun ${provider} diputuskan.`);await renderSocialConnections();
+  });
+  section.querySelectorAll('[data-social-insights]').forEach(button=>button.onclick=async()=>{
+    button.disabled=true;button.textContent='Memuat…';
+    const {data:insightData,error:insightError}=await supabase.functions.invoke('social-integrations',{body:{action:'insights',provider:button.dataset.socialInsights,companyId:appState.companyId}});
+    button.disabled=false;button.textContent='Lihat statistik';
+    const output=$('socialInsightsOutput');output.classList.remove('hidden');
+    output.textContent=insightError?`Statistik belum dapat dimuat: ${insightError.message}`:JSON.stringify(insightData?.insights?.[button.dataset.socialInsights]||insightData,null,2);
+  });
+}
 async function copyPlatformLink(key){const link=appState.company?.platform_links?.[key];if(!link)return;try{await navigator.clipboard.writeText(link);showToast('Link platform disalin.')}catch{const field=document.createElement('textarea');field.value=link;document.body.appendChild(field);field.select();document.execCommand('copy');field.remove();showToast('Link platform disalin.')}}
 async function copyDownloadLink(index){const link=appState.company?.download_links?.[index]?.url;if(!link)return;try{await navigator.clipboard.writeText(link);showToast('Link unduhan disalin.')}catch{const field=document.createElement('textarea');field.value=link;document.body.appendChild(field);field.select();document.execCommand('copy');field.remove();showToast('Link unduhan disalin.')}}
 async function saveCompanySettingsWithLinks(ev){

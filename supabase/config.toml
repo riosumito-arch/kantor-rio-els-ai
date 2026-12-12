@@ -8,3 +8,6 @@ verify_jwt = true
 
 [functions.lynk-webhook]
 verify_jwt = false
+
+[functions.social-integrations]
+verify_jwt = false

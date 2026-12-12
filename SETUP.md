@@ -33,6 +33,15 @@
 - Set `LYNK_BROWSER_WORKER_URL` in Supabase Edge Function secrets when the Pages Worker is served from a custom domain. Leave it unset to use the default `https://kantor-rio-els-ai.pages.dev` Worker URL.
 - Cloudflare Pages applies secret changes on the next deployment. Deploy this repository and the `employee-chat` Supabase Edge Function after the Worker and chat changes are reviewed. Verify search and one product addition using a product already authorized for the store.
 
+## Instagram and TikTok read-only statistics
+
+- Apply `supabase/migrations/202612120001_social_readonly_integrations.sql` and deploy the `social-integrations` and updated `employee-chat` Supabase Edge Functions.
+- Add these Supabase Edge Function secrets: `META_APP_ID`, `META_APP_SECRET`, `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, and `SOCIAL_TOKEN_ENCRYPTION_KEY`. Generate the encryption key with `openssl rand -base64 32`; never commit it or send it in chat. Optionally set `META_GRAPH_API_VERSION` to a Graph API version supported by the Meta app.
+- Set `APP_ORIGIN` to the exact production site origin. Add the OAuth callback `https://hmqeukhqwuujrkwnhxdp.supabase.co/functions/v1/social-integrations?action=callback&provider=instagram` to the Meta app and the same callback URL with `provider=tiktok` to the TikTok app.
+- In the Meta app, enable Facebook Login and request `pages_show_list`, `instagram_basic`, and `instagram_manage_insights`. The Instagram Professional account must be linked to a Facebook Page that the authorizing user can manage. Meta app review/advanced access may be required.
+- In the TikTok app, enable Login Kit and the Display API with `user.info.basic` and `video.list`. TikTok app review/approval may be required. This integration reads public per-video counts for up to 20 recent videos, not full TikTok Business analytics.
+- Connect accounts from **Platform & unduhan**. The account owner authorizes OAuth; active office owners/managers can then ask AI employees for statistics. Tokens are AES-GCM encrypted before database storage and never returned to the browser. OAuth permissions are read-only; posting and account changes are not implemented.
+
 
 ## Login email and password
 
